@@ -1,40 +1,45 @@
-use fio::IOManger;
+use crate::data::log_record::LogRecordPos;
+use std::collections::BTreeMap;
+use std::sync::{Arc, RwLock};
 
-pub struct FileIO {
-    fd:Arc<RwLock<File>>,
+pub trait Indexer: Sync + Send {
+    fn get(&self, key: Vec<u8>) -> Option<LogRecordPos>;
+    fn put(&self, key: Vec<u8>, pos: LogRecordPos) -> bool;
+    fn delete(&self, key: Vec<u8>) -> bool;
 }
 
-impl FileIO {
-    pub fn new(filename: &str) -> Result<Self> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .append(true)
-            .open(filename)
-            .map_err(|_| Errors::FailedToOpenDataFile())?;
-            Ok(FileIO{fd:Arc::new(RwLock::new(file))})
+pub struct BTree {
+    tree: Arc<RwLock<BTreeMap<Vec<u8>, LogRecordPos>>>,
+}
+
+impl BTree {
+    pub fn new() -> Self {
+        BTree {
+            tree: Arc::new(RwLock::new(BTreeMap::new())),
+        }
+    }
+}
+
+impl Indexer for BTree {
+    fn get(&self, key: Vec<u8>) -> Option<LogRecordPos> {
+        let read_guard = self.tree.read().ok()?;
+        read_guard.get(&key).copied()
+    }
+
+    fn put(&self, key: Vec<u8>, pos: LogRecordPos) -> bool {
+        match self.tree.write() {
+            Ok(mut guard) => {
+                guard.insert(key, pos);
+                true
+            }
+            Err(_) => false,
         }
     }
 
-impl IOManger for FileIO{
-
-    fn read(&self, fd: i32, buf: &mut [u8], offset: u64) -> Result<usize> {
-       let read_guard = self.fd.read();
-       read_guard.read_at(buf, offset).map_err(|_| Errors::FailedToReadDataFile())
+    fn delete(&self, key: Vec<u8>) -> bool {
+        match self.tree.write() {
+            Ok(mut guard) => guard.remove(&key).is_some(),
+            Err(_) => false,
+        }
     }
-    fn write(&self,  buf: &[u8]) -> Result<usize> {
-        let write_guard = self.fd.write();
-        write_guard.write(buf).map_err(|_| Errors::FailedToWriteDataFile())
-    }
-    fn sync(&self)-> Result<()> {
-        let read_guard = self.fd.read();
-        read_guard.sync_all().map_err(|_| Errors::FailedToSyncDataFile())
-    }
-    fn size(&self) -> u64 {
-        let read_guard = self.fd.read();
-        read_guard.metadata().map(|m| m.len()).unwrap_or(0)
-    }
-
-
 }
